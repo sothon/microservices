@@ -124,7 +124,7 @@
 				<version>3.5.2</version>
 				<configuration>
 					<to>
-						<image>eazybytes/${project.artifactId}:s6</image>
+						<image>17252/${project.artifactId}:s6</image>
 					</to>
 				</configuration>
 			</plugin>

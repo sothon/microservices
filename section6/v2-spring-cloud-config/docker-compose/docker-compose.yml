@@ -22,7 +22,7 @@ services:
       file: common-config.yml
       service: network-deploy-service
   configserver:
-    image: "eazybytes/configserver:${IMAGE_TAG:-s6}"
+    image: "17252/configserver:${IMAGE_TAG:-s6}"
     container_name: configserver-ms
     ports:
       - "8071:8071"
@@ -40,7 +40,7 @@ services:
       service: microservice-base-config
 
   accounts:
-    image: "eazybytes/accounts:${IMAGE_TAG:-s6}"
+    image: "17252/accounts:${IMAGE_TAG:-s6}"
     container_name: accounts-ms
     ports:
         - "8080:8080"
@@ -52,7 +52,7 @@ services:
       service: microservice-configserver-config
 
   loans:
-    image: "eazybytes/loans:${IMAGE_TAG:-s6}"
+    image: "17252/loans:${IMAGE_TAG:-s6}"
     container_name: loans-ms
     ports:
       - "8090:8090"
@@ -64,7 +64,7 @@ services:
       service: microservice-configserver-config
 
   cards:
-    image: "eazybytes/cards:${IMAGE_TAG:-s6}"
+    image: "17252/cards:${IMAGE_TAG:-s6}"
     container_name: cards-ms
     ports:
       - "9000:9000"
