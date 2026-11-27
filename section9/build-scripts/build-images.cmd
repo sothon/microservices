@@ -3,18 +3,23 @@ setlocal enabledelayedexpansion
 
 set "SCRIPT_DIR=%~dp0"
 for %%I in ("%SCRIPT_DIR%..") do set "PROJECT_ROOT=%%~fI"
+set "LOG_DIR=%SCRIPT_DIR%.build-logs"
+
+rem Worker mode: this script calls itself as "--worker <service> <push 0|1>"
+if /I "%~1"=="--worker" goto :worker
+
 set "SERVICES=configserver eurekaserver accounts loans cards gatewayserver"
 set "PARALLEL=0"
 set "PUSH=0"
 set "ARGS="
 
 rem Usage (run from the repo root):
-rem   build-scripts\build-images.cmd                    build all services sequentially into the local Docker daemon
-rem   build-scripts\build-images.cmd accounts cards      build only the named services
-rem   build-scripts\build-images.cmd --parallel          build all services concurrently
-rem   build-scripts\build-images.cmd -p accounts cards   build named services concurrently
-rem   build-scripts\build-images.cmd --push              build locally, then `docker push` each image (needs `docker login`)
-rem   build-scripts\build-images.cmd -p --push cards     combine flags and service names freely
+rem   build-scripts\build-images.cmd                    build all services sequentially
+rem   build-scripts\build-images.cmd accounts cards     build only the named services
+rem   build-scripts\build-images.cmd --parallel         build all services concurrently
+rem   build-scripts\build-images.cmd -p accounts cards  build named services concurrently
+rem   build-scripts\build-images.cmd --push             build, then docker push each image
+rem   build-scripts\build-images.cmd -p --push cards    combine flags and names freely
 for %%A in (%*) do (
     if /I "%%A"=="--parallel" (
         set "PARALLEL=1"
@@ -27,9 +32,7 @@ for %%A in (%*) do (
     )
 )
 
-if not "!ARGS!"=="" (
-    set "SERVICES=!ARGS!"
-)
+if not "!ARGS!"=="" set "SERVICES=!ARGS!"
 
 set "ACTION=built"
 if "!PUSH!"=="1" set "ACTION=built and pushed"
@@ -41,15 +44,18 @@ if "!PARALLEL!"=="1" (
 )
 exit /b %errorlevel%
 
-rem Reads the Jib <to><image> value straight out of the service's pom.xml so the image
-rem ref used for `docker push` can never drift out of sync with what was just built.
-rem Leaves the result in IMAGE_REF (read it with delayed expansion: !IMAGE_REF!).
+
+rem ---------------------------------------------------------------
+rem Reads the Jib <to><image> value from the service's pom.xml.
+rem Result is left in IMAGE_REF (read with !IMAGE_REF!).
+rem ---------------------------------------------------------------
 :image_ref
 set "IMAGE_REF="
 for /f "usebackq tokens=1,* delims=>" %%X in (`findstr /C:"<image>" "%PROJECT_ROOT%\%~1\pom.xml"`) do set "IMAGE_REF=%%Y"
 set "IMAGE_REF=%IMAGE_REF:</image>=%"
 set "IMAGE_REF=!IMAGE_REF:${project.artifactId}=%~1!"
 goto :eof
+
 
 :build_sequential
 for %%S in (%SERVICES%) do (
@@ -75,31 +81,14 @@ for %%S in (%SERVICES%) do (
 echo ==^> All images %ACTION%: %SERVICES%
 exit /b 0
 
+
 :build_parallel
-set "LOG_DIR=%SCRIPT_DIR%.build-logs"
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
 
 for %%S in (%SERVICES%) do (
     if exist "%LOG_DIR%\%%S.done" del "%LOG_DIR%\%%S.done"
-    if "!PUSH!"=="1" (
-        call :image_ref %%S
-        > "%LOG_DIR%\%%S.worker.cmd" (
-            echo @echo off
-            echo cd /d "%PROJECT_ROOT%\%%S"
-            echo call mvn compile jib:dockerBuild ^> "%LOG_DIR%\%%S.log" 2^>^&1
-            echo if not errorlevel 1 docker push "!IMAGE_REF!" ^>^> "%LOG_DIR%\%%S.log" 2^>^&1
-            echo echo %%errorlevel%% ^> "%LOG_DIR%\%%S.done"
-        )
-    ) else (
-        > "%LOG_DIR%\%%S.worker.cmd" (
-            echo @echo off
-            echo cd /d "%PROJECT_ROOT%\%%S"
-            echo call mvn compile jib:dockerBuild ^> "%LOG_DIR%\%%S.log" 2^>^&1
-            echo echo %%errorlevel%% ^> "%LOG_DIR%\%%S.done"
-        )
-    )
-    echo ==^> Starting build for %%S (log: .build-logs\%%S.log)
-    start "build-%%S" /B cmd /c "%LOG_DIR%\%%S.worker.cmd"
+    echo ==^> Starting build for %%S ^(log: .build-logs\%%S.log^)
+    start "build-%%S" /B cmd /c call "%~f0" --worker %%S !PUSH!
 )
 
 :waitloop
@@ -114,10 +103,9 @@ if "!PENDING!"=="1" (
 
 set "FAILED="
 for %%S in (%SERVICES%) do (
+    set "RESULT="
     set /p RESULT=<"%LOG_DIR%\%%S.done"
-    if not "!RESULT!"=="0" (
-        set "FAILED=!FAILED! %%S"
-    )
+    if not "!RESULT!"=="0" set "FAILED=!FAILED! %%S"
 )
 
 if "!FAILED!"=="" (
@@ -128,3 +116,26 @@ if "!FAILED!"=="" (
     echo     See logs in "%LOG_DIR%" for details
     exit /b 1
 )
+
+
+rem ---------------------------------------------------------------
+rem Worker: builds (and optionally pushes) ONE service, writes
+rem output to <service>.log and the exit code to <service>.done
+rem ---------------------------------------------------------------
+:worker
+set "SVC=%~2"
+set "DO_PUSH=%~3"
+set "RC=0"
+
+cd /d "%PROJECT_ROOT%\%SVC%"
+call mvn compile jib:dockerBuild > "%LOG_DIR%\%SVC%.log" 2>&1
+set "RC=!errorlevel!"
+
+if "!RC!"=="0" if "!DO_PUSH!"=="1" (
+    call :image_ref %SVC%
+    docker push "!IMAGE_REF!" >> "%LOG_DIR%\%SVC%.log" 2>&1
+    set "RC=!errorlevel!"
+)
+
+>"%LOG_DIR%\%SVC%.done" echo !RC!
+exit /b !RC!
